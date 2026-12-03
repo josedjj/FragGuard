@@ -44,7 +44,9 @@ public enum SkipReason
     AccessDenied = 4,
     Excluded = 5,
     Encrypted = 6,
-    Unsupported = 7
+    Unsupported = 7,
+    /// <summary>Error inesperado al leer o analizar el archivo.</summary>
+    ReadError = 8
 }
 
 /// <summary>Tipo de escaneo.</summary>

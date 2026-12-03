@@ -55,6 +55,8 @@ public sealed class ScanProgressDto
     public ScanState State { get; set; }
     public long FilesScanned { get; set; }
     public long FilesSkipped { get; set; }
+    /// <summary>Omitidos por motivo (solo los motivos con al menos un archivo, de más a menos).</summary>
+    public List<SkipCountDto>? SkippedByReason { get; set; }
     public long ThreatsFound { get; set; }
     public string? CurrentFile { get; set; }
     public DateTime StartedUtc { get; set; }
@@ -73,6 +75,26 @@ public sealed class ScanSummaryDto
     public long FilesSkipped { get; set; }
     public long ThreatsFound { get; set; }
     public long Errors { get; set; }
+    /// <summary>Omitidos por motivo. Solo en el resumen que se envía al terminar (no se guarda en el historial).</summary>
+    public List<SkipCountDto>? SkippedByReason { get; set; }
+    /// <summary>Muestra de archivos omitidos con su motivo (como mucho <see cref="MaxSkippedFiles"/>).</summary>
+    public List<SkippedFileDto>? SkippedFiles { get; set; }
+    public const int MaxSkippedFiles = 500;
+}
+
+/// <summary>Cuántos archivos se omitieron por un motivo.</summary>
+public sealed class SkipCountDto
+{
+    public SkipReason Reason { get; set; }
+    public long Count { get; set; }
+}
+
+/// <summary>Un archivo que no se pudo analizar y por qué.</summary>
+public sealed class SkippedFileDto
+{
+    public string Path { get; set; } = "";
+    public SkipReason Reason { get; set; }
+    public long SizeBytes { get; set; }
 }
 
 /// <summary>Elemento en cuarentena.</summary>

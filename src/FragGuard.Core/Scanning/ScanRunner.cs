@@ -13,6 +13,10 @@ public sealed class ScanJob
 {
     private long _scanned, _skipped, _threats, _errors;
     private readonly Stopwatch _clock = new();
+    // Omitidos por motivo (índice = valor de SkipReason) y una muestra acotada de rutas para la UI.
+    private readonly long[] _skippedByReason = new long[(int)Enum.GetValues<SkipReason>().Max() + 1];
+    private readonly System.Collections.Concurrent.ConcurrentQueue<SkippedFileDto> _skippedFiles = new();
+    private int _skippedSampleCount;
 
     public ScanJob(ScanKind kind, IReadOnlyList<string> roots, bool onlyInterestingExtensions)
     {
@@ -40,7 +44,26 @@ public sealed class ScanJob
     }
 
     internal void CountScanned() => Interlocked.Increment(ref _scanned);
-    internal void CountSkipped() => Interlocked.Increment(ref _skipped);
+    internal void CountSkipped(SkipReason reason, string path, long sizeBytes)
+    {
+        Interlocked.Increment(ref _skipped);
+        int i = (int)reason;
+        if ((uint)i < (uint)_skippedByReason.Length)
+            Interlocked.Increment(ref _skippedByReason[i]);
+        if (Interlocked.Increment(ref _skippedSampleCount) <= ScanSummaryDto.MaxSkippedFiles)
+            _skippedFiles.Enqueue(new SkippedFileDto { Path = path, Reason = reason, SizeBytes = sizeBytes });
+    }
+
+    private List<SkipCountDto>? SkippedByReason()
+    {
+        var list = new List<SkipCountDto>();
+        for (int i = 0; i < _skippedByReason.Length; i++)
+        {
+            long n = Interlocked.Read(ref _skippedByReason[i]);
+            if (n > 0) list.Add(new SkipCountDto { Reason = (SkipReason)i, Count = n });
+        }
+        return list.Count == 0 ? null : list.OrderByDescending(c => c.Count).ToList();
+    }
     internal void CountThreat() => Interlocked.Increment(ref _threats);
     internal void CountError() => Interlocked.Increment(ref _errors);
 
@@ -51,6 +74,7 @@ public sealed class ScanJob
         State = Gate.IsPaused && State == ScanState.Running ? ScanState.Paused : State,
         FilesScanned = Interlocked.Read(ref _scanned),
         FilesSkipped = Interlocked.Read(ref _skipped),
+        SkippedByReason = SkippedByReason(),
         ThreatsFound = Interlocked.Read(ref _threats),
         CurrentFile = CurrentFile,
         StartedUtc = StartedUtc,
@@ -67,7 +91,9 @@ public sealed class ScanJob
         FilesScanned = Interlocked.Read(ref _scanned),
         FilesSkipped = Interlocked.Read(ref _skipped),
         ThreatsFound = Interlocked.Read(ref _threats),
-        Errors = Interlocked.Read(ref _errors)
+        Errors = Interlocked.Read(ref _errors),
+        SkippedByReason = SkippedByReason(),
+        SkippedFiles = _skippedFiles.IsEmpty ? null : _skippedFiles.ToList()
     };
 }
 
@@ -239,8 +265,8 @@ public sealed class ScanRunner
 
             switch (result.Verdict)
             {
-                case FileVerdict.Skipped: job.CountSkipped(); break;
-                case FileVerdict.Error: job.CountError(); job.CountSkipped(); break;
+                case FileVerdict.Skipped: job.CountSkipped(result.SkipReason, path, result.SizeBytes); break;
+                case FileVerdict.Error: job.CountError(); job.CountSkipped(SkipReason.ReadError, path, result.SizeBytes); break;
                 default: job.CountScanned(); break;
             }
 

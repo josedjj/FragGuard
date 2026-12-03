@@ -141,6 +141,10 @@
                         </StackPanel>
                     </UniformGrid>
 
+                    <TextBlock Text="{Binding SkippedBreakdown, StringFormat=Omitidos: {0}}" Style="{StaticResource Dim}" FontSize="12" Margin="0,10,0,0"
+                               ToolTip="Archivos que no se pudieron leer. No significa que sean peligrosos."
+                               Visibility="{Binding SkippedBreakdown, Converter={StaticResource NullToVis}}" />
+
                     <TextBlock Text="{Binding CurrentFile}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="{StaticResource TextFaintBrush}"
                                TextTrimming="CharacterEllipsis" Margin="0,18,0,0" />
                 </StackPanel>
@@ -149,6 +153,7 @@
             <!-- ===================== Resultado ===================== -->
             <Border Style="{StaticResource Card}" Margin="0,16,0,0" Padding="22"
                     Visibility="{Binding HasResult, Converter={StaticResource BoolToVis}}">
+                <StackPanel>
                 <StackPanel Orientation="Horizontal">
                     <Path Width="38" Height="38" Stretch="Uniform" VerticalAlignment="Center">
                         <Path.Style>
@@ -173,6 +178,54 @@
                                    Style="{StaticResource Dim}" FontSize="12" Margin="0,6,0,0"
                                    Visibility="{Binding ResultHasThreats, Converter={StaticResource BoolToVis}}" />
                     </StackPanel>
+                </StackPanel>
+
+                <!-- Archivos omitidos: desglose por motivo y lista desplegable -->
+                <StackPanel Margin="56,14,0,0" Visibility="{Binding HasSkippedFiles, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding SkippedBreakdown, StringFormat=Omitidos: {0}}" Style="{StaticResource Dim}" FontSize="12" />
+                    <TextBlock Text="Son archivos que FragGuard no pudo leer (en uso, protegidos, muy grandes...). No significa que sean peligrosos."
+                               Style="{StaticResource Dim}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" Foreground="{StaticResource TextFaintBrush}" />
+                    <Button HorizontalAlignment="Left" Margin="0,10,0,0" Command="{Binding ToggleSkippedFilesCommand}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
+                                <Setter Property="Content" Value="Ver archivos omitidos" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ShowSkippedFiles}" Value="True">
+                                        <Setter Property="Content" Value="Ocultar archivos omitidos" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+
+                    <StackPanel Margin="0,10,0,0" Visibility="{Binding ShowSkippedFiles, Converter={StaticResource BoolToVis}}">
+                        <Border Background="{StaticResource Surface2Brush}" CornerRadius="8" Padding="4">
+                            <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <ItemsControl ItemsSource="{Binding SkippedFiles}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="8,5" ToolTip="{Binding Hint}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="190" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Path}" FontFamily="{StaticResource MonoFont}" FontSize="11.5"
+                                                           Foreground="{StaticResource TextDimBrush}" TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding Path}" />
+                                                <TextBlock Grid.Column="1" Text="{Binding Size}" FontSize="11.5" Margin="12,0"
+                                                           Foreground="{StaticResource TextFaintBrush}" />
+                                                <TextBlock Grid.Column="2" Text="{Binding Reason}" FontSize="11.5" Foreground="{StaticResource WarnBrush}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Border>
+                        <TextBlock Text="{Binding SkippedFilesNote}" Style="{StaticResource Dim}" FontSize="11.5" Margin="0,6,0,0"
+                                   Visibility="{Binding SkippedFilesNote, Converter={StaticResource NullToVis}}" />
+                    </StackPanel>
+                </StackPanel>
                 </StackPanel>
             </Border>
         </StackPanel>

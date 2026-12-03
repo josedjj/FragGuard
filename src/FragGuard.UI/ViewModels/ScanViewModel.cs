@@ -24,10 +24,22 @@ public sealed partial class ScanViewModel : PageViewModel
     [ObservableProperty] private string _elapsed = "00:00";
     [ObservableProperty] private string? _currentFile;
 
+    /// <summary>Desglose de omitidos por motivo ("12 en uso · 3 sin permiso").</summary>
+    [ObservableProperty] private string _skippedBreakdown = "";
+
     [ObservableProperty] private bool _hasResult;
     [ObservableProperty] private string _resultTitle = "";
     [ObservableProperty] private string _resultDetail = "";
     [ObservableProperty] private bool _resultHasThreats;
+
+    /// <summary>Archivos omitidos del último escaneo, con su motivo.</summary>
+    public System.Collections.ObjectModel.ObservableCollection<SkippedFileRow> SkippedFiles { get; } = new();
+    [ObservableProperty] private bool _hasSkippedFiles;
+    [ObservableProperty] private bool _showSkippedFiles;
+    [ObservableProperty] private string _skippedFilesNote = "";
+
+    [RelayCommand]
+    private void ToggleSkippedFiles() => ShowSkippedFiles = !ShowSkippedFiles;
 
     public override async Task RefreshAsync()
     {
@@ -55,6 +67,7 @@ public sealed partial class ScanViewModel : PageViewModel
         ScanTitle = $"Escaneo {Format.ScanKind(p.Kind).ToLowerInvariant()}";
         FilesScanned = Format.Number(p.FilesScanned);
         FilesSkipped = Format.Number(p.FilesSkipped);
+        SkippedBreakdown = Format.SkipBreakdown(p.SkippedByReason);
         ThreatsFound = p.ThreatsFound;
         Elapsed = Format.Duration(p.ElapsedMs);
         CurrentFile = p.CurrentFile;
@@ -76,6 +89,17 @@ public sealed partial class ScanViewModel : PageViewModel
         };
         var duration = s.FinishedUtc is { } f ? Format.Duration((long)(f - s.StartedUtc).TotalMilliseconds) : "";
         ResultDetail = $"{Format.ScanKind(s.Kind)} · {Format.Number(s.FilesScanned)} archivos analizados · {Format.Number(s.FilesSkipped)} omitidos · {duration}";
+
+        SkippedBreakdown = Format.SkipBreakdown(s.SkippedByReason);
+        SkippedFiles.Clear();
+        foreach (var file in s.SkippedFiles ?? new())
+            SkippedFiles.Add(new SkippedFileRow(file.Path, Format.SkipReason(file.Reason), Format.SkipReasonHint(file.Reason),
+                file.SizeBytes > 0 ? Format.Bytes(file.SizeBytes) : ""));
+        HasSkippedFiles = SkippedFiles.Count > 0;
+        ShowSkippedFiles = false;
+        SkippedFilesNote = s.FilesSkipped > SkippedFiles.Count
+            ? $"Se muestran los primeros {Format.Number(SkippedFiles.Count)} de {Format.Number(s.FilesSkipped)}. La lista completa no se guarda para no gastar memoria."
+            : "";
     }
 
     // ---------------- Comandos ----------------
@@ -97,6 +121,9 @@ public sealed partial class ScanViewModel : PageViewModel
     private async Task StartAsync(ScanRequest request)
     {
         HasResult = false;
+        SkippedBreakdown = "";
+        SkippedFiles.Clear();
+        HasSkippedFiles = ShowSkippedFiles = false;
         if (await RunAsync(() => Client.StartScanAsync(request)))
         {
             // Mostramos el panel de progreso al instante; los números llegan con los eventos.
@@ -113,3 +140,6 @@ public sealed partial class ScanViewModel : PageViewModel
     [RelayCommand]
     private Task CancelAsync() => RunAsync(() => Client.CancelScanAsync());
 }
+
+/// <summary>Fila de la lista de archivos omitidos.</summary>
+public sealed record SkippedFileRow(string Path, string Reason, string Hint, string Size);

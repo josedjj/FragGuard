@@ -106,6 +106,9 @@ if ($proc) {
 }
 
 Write-Host "==> Copiando el servicio a $serviceDir..." -ForegroundColor Cyan
+# Carpeta vacía antes de copiar: si la versión anterior era AUTOCONTENIDA (instalador), su hostfxr.dll haría que
+# el ejecutable nuevo (que usa el .NET del sistema) arrancara en modo autocontenido y fallara.
+if (Test-Path $serviceDir) { Remove-Item $serviceDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $serviceDir | Out-Null
 for ($i = 1; ; $i++) {
     try {
@@ -139,6 +142,7 @@ if (-not $SkipUI) {
     Publish 'src\FragGuard.UI\FragGuard.UI.csproj' $uiPublish
 
     Write-Host "==> Copiando la interfaz a $uiDir..." -ForegroundColor Cyan
+    if (Test-Path $uiDir) { Remove-Item $uiDir -Recurse -Force }   # mismo motivo que en el servicio
     New-Item -ItemType Directory -Force -Path $uiDir | Out-Null
     Copy-Item -Path (Join-Path $uiPublish '*') -Destination $uiDir -Recurse -Force
     $uiExe = Join-Path $uiDir 'FragGuard.exe'

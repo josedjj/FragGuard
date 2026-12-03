@@ -146,6 +146,32 @@ public class FileScannerTests : IDisposable
     }
 
     [Fact]
+    public async Task ScanRunner_ReportsWhyFilesWereSkipped()
+    {
+        _env.CreateFile("s/normal.dll", "hola");
+        string big = _env.CreateFile("s/enorme.pak", "");
+        File.WriteAllBytes(big, new byte[2 * 1024 * 1024]);
+        string locked = _env.CreateFile("s/abierto.db", "datos");
+
+        var store = _env.Get<FragGuard.Core.Configuration.SettingsStore>();
+        var settings = store.GetForClient();
+        settings.MaxFileSizeMb = 1;
+        store.Update(settings);
+
+        // Otro "programa" lo tiene abierto en exclusiva durante todo el escaneo.
+        using var holder = new FileStream(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+        var job = new ScanJob(ScanKind.Custom, [Path.Combine(_env.WorkDir, "s")], onlyInterestingExtensions: false);
+        var summary = await _env.Get<ScanRunner>().RunAsync(job, null, default);
+
+        Assert.Equal(1, summary.FilesScanned);
+        Assert.Equal(2, summary.FilesSkipped);
+        Assert.Contains(summary.SkippedFiles!, f => Path.GetFileName(f.Path) == "enorme.pak" && f.Reason == SkipReason.TooLarge && f.SizeBytes == 2 * 1024 * 1024);
+        Assert.Contains(summary.SkippedFiles!, f => Path.GetFileName(f.Path) == "abierto.db" && f.Reason == SkipReason.Locked);
+        Assert.Equal(2, summary.SkippedByReason!.Count);
+    }
+
+    [Fact]
     public async Task PausedScan_WaitsUntilResumed()
     {
         _env.CreateFile("c/one.txt", "1");
