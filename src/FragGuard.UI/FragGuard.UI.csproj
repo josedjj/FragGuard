@@ -32,4 +32,7 @@
     <Resource Include="Assets\fragguard.png" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="FragGuard.Core.Tests" />
+  </ItemGroup>
 </Project>

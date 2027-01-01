@@ -182,6 +182,9 @@ public sealed class GameModeService : BackgroundService
         var launchers = new HashSet<string>(settings.LauncherProcesses, StringComparer.OrdinalIgnoreCase);
         var helpers = new HashSet<string>(settings.LauncherHelperProcesses, StringComparer.OrdinalIgnoreCase);
 
+        // También para configuraciones guardadas antes del cambio de nombre del cliente.
+        helpers.Add("Riot Client.exe");
+
         // a) juego conocido
         foreach (var p in processes)
         {

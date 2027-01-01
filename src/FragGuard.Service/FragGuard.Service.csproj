@@ -45,4 +45,7 @@
     <ProjectReference Include="..\FragGuard.Core\FragGuard.Core.csproj" />
     <ProjectReference Include="..\FragGuard.Shared\FragGuard.Shared.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="FragGuard.Core.Tests" />
+  </ItemGroup>
 </Project>

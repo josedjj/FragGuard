@@ -18,7 +18,10 @@ namespace FragGuard.UI.Infrastructure;
 /// </summary>
 public sealed class TrayService : IDisposable
 {
-    private readonly TaskbarIcon _icon;
+    private TaskbarIcon _icon;
+    private readonly Func<TaskbarIcon> _createIcon;
+    private readonly System.Windows.Threading.DispatcherTimer _retry = new() { Interval = TimeSpan.FromSeconds(5) };
+    private bool _disposed;
     private readonly MainViewModel _vm;
 
     public TrayService(MainViewModel vm, Action showWindow, Action quickScan, Action exit)
@@ -31,22 +34,50 @@ public sealed class TrayService : IDisposable
         menu.Items.Add(new Separator());
         menu.Items.Add(MenuItem("Salir (la protección sigue activa)", exit));
 
-        _icon = new TaskbarIcon
+        _createIcon = () => new TaskbarIcon
         {
-            ToolTipText = "FragGuard",
+            ToolTipText = Tooltip,
             IconSource = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/fragguard.ico")),
             ContextMenu = menu,
             NoLeftClickDelay = true
         };
-        _icon.TrayLeftMouseUp += (_, _) => showWindow();
+        _icon = _createIcon();
+        _showWindow = showWindow;
+        _retry.Tick += (_, _) => Recreate();
+        try { Activate(); }
+        catch (InvalidOperationException) { _retry.Start(); }
+        vm.PropertyChanged += OnChanged;
+    }
+
+    private readonly Action _showWindow;
+    private void Activate()
+    {
+        _icon.TrayLeftMouseUp += (_, _) => _showWindow();
         // Sin "efficiency mode" global: lo gestionamos nosotros al ocultar/mostrar la ventana.
         _icon.ForceCreate(enablesEfficiencyMode: false);
+    }
 
-        vm.PropertyChanged += (_, e) =>
+    private void Recreate()
+    {
+        if (_disposed) return;
+        try
         {
-            if (e.PropertyName is nameof(MainViewModel.GameModeActive) or nameof(MainViewModel.IsConnected))
-                UpdateTooltip();
-        };
+            try { _icon.Dispose(); } catch (InvalidOperationException) { }
+            _icon = _createIcon();
+            Activate();
+            _retry.Stop();
+        }
+        catch (InvalidOperationException) { /* El shell aún no está disponible. */ }
+    }
+
+    private void OnChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(MainViewModel.GameModeActive) or nameof(MainViewModel.IsConnected))) return;
+        if (!_icon.Dispatcher.CheckAccess())
+        {
+            _icon.Dispatcher.BeginInvoke(UpdateTooltip);
+            return;
+        }
         UpdateTooltip();
     }
 
@@ -57,25 +88,35 @@ public sealed class TrayService : IDisposable
         return item;
     }
 
-    private void UpdateTooltip()
-    {
-        _icon.ToolTipText = !_vm.IsConnected ? "FragGuard · servicio no disponible"
+    private string Tooltip => !_vm.IsConnected ? "FragGuard · servicio no disponible"
             : _vm.GameModeActive ? "FragGuard · modo juego activo"
             : "FragGuard · protegido";
+
+    private void UpdateTooltip()
+    {
+        if (_disposed || _retry.IsEnabled) return;
+        try { _icon.ToolTipText = Tooltip; }
+        catch (InvalidOperationException ex)
+        {
+            Serilog.Log.Warning(ex, "Se reintentará crear el icono de FragGuard");
+            _retry.Start();
+        }
     }
 
     private bool Silenced => _vm.GameModeActive && (_vm.CurrentSettings?.SilenceNonCriticalInGameMode ?? true);
 
     public void NotifyThreat(DetectionDto d)
     {
-        bool critical = d.Verdict == FileVerdict.Malicious;
+        bool critical = d.Verdict == FileVerdict.Malicious || d.Threats.Any(t => t.Severity == ThreatSeverity.Critical);
         if (!critical && Silenced)
             return;
 
         string file = System.IO.Path.GetFileName(d.FilePath);
-        string title = critical ? "Amenaza bloqueada" : "Archivo sospechoso";
+        string title = NotificationTitle(d.Action, critical);
         string action = d.Action switch
         {
+            ThreatAction.ProcessTerminated => "Proceso detenido.",
+            ThreatAction.Warned => "Revisa el historial de FragGuard.",
             ThreatAction.Quarantined => "Movido a cuarentena.",
             ThreatAction.QuarantinePendingReboot => "Se eliminará al reiniciar (estaba en uso).",
             ThreatAction.QuarantineFailed => "¡No se pudo aislar! Revísalo en FragGuard.",
@@ -110,5 +151,18 @@ public sealed class TrayService : IDisposable
         });
     }
 
-    public void Dispose() => _icon.Dispose();
+    internal static string NotificationTitle(ThreatAction action, bool critical) => action switch
+    {
+        ThreatAction.ProcessTerminated or ThreatAction.Quarantined => "Amenaza bloqueada",
+        ThreatAction.QuarantinePendingReboot => "Reinicio pendiente",
+        _ => critical ? "Alerta de seguridad" : "Actividad sospechosa"
+    };
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _retry.Stop();
+        _vm.PropertyChanged -= OnChanged;
+        try { _icon.Dispose(); } catch (InvalidOperationException) { }
+    }
 }

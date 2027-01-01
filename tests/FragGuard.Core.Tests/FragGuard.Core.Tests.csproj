@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\FragGuard.Core\FragGuard.Core.csproj" />
+    <ProjectReference Include="..\..\src\FragGuard.Service\FragGuard.Service.csproj" />
     <ProjectReference Include="..\..\src\FragGuard.UI\FragGuard.UI.csproj" />
   </ItemGroup>
 

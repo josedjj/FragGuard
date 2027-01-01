@@ -8,7 +8,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <Company>FragGuard</Company>
     <Product>FragGuard</Product>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
     <Copyright>Copyright (C) 2026 josedjj y colaboradores de FragGuard. Licencia GPL-3.0.</Copyright>
   </PropertyGroup>
 </Project>

@@ -92,7 +92,7 @@ public sealed class FragGuardSettings
         "steamwebhelper.exe", "steamservice.exe", "steamerrorreporter.exe", "steamerrorreporter64.exe",
         "gldriverquery.exe", "gldriverquery64.exe", "vulkandriverquery.exe", "vulkandriverquery64.exe",
         "EpicWebHelper.exe", "UnrealCEFSubProcess.exe", "CrashReportClient.exe",
-        "Battle.net Helper.exe", "Agent.exe", "RiotClientUx.exe", "RiotClientUxRender.exe", "RiotClientCrashHandler.exe",
+        "Battle.net Helper.exe", "Agent.exe", "Riot Client.exe", "RiotClientUx.exe", "RiotClientUxRender.exe", "RiotClientCrashHandler.exe",
         "EABackgroundService.exe", "EAConnect_microsoft.exe", "QtWebEngineProcess.exe", "UplayWebCore.exe",
         "GalaxyClient Helper.exe", "GOG Galaxy Notifications Renderer.exe", "conhost.exe", "WerFault.exe"
     };

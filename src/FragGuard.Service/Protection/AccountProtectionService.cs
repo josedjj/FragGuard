@@ -40,7 +40,7 @@ public sealed class AccountProtectionService : BackgroundService
     private readonly ThreatResponder _responder;
     private readonly ILogger<AccountProtectionService> _logger;
 
-    private readonly List<(string Path, string Label, bool IsDirectory)> _targets = new();
+    private volatile (string Path, string Label, bool IsDirectory)[] _targets = [];
     private readonly ConcurrentDictionary<string, DateTime> _recentAlerts = new();
     private EventLogWatcher? _watcher;
 
@@ -125,7 +125,7 @@ public sealed class AccountProtectionService : BackgroundService
         _watcher = null;
         foreach (var (path, _, isDir) in _targets)
             SetAuditRule(path, isDir, add: false, _logger);
-        _targets.Clear();
+        _targets = [];
         RestoreOriginalAuditSetting(_paths, _logger);
         IsActive = false;
         _logger.LogInformation("Protección de cuentas desactivada y auditoría restaurada");
@@ -154,7 +154,7 @@ public sealed class AccountProtectionService : BackgroundService
             if (_targets.Any(t => t.Path.Equals(path, StringComparison.OrdinalIgnoreCase)))
                 continue;
             if (SetAuditRule(path, isDir, add: true, _logger))
-                _targets.Add((path, label, isDir));
+                _targets = [.. _targets, (path, label, isDir)];
         }
     }
 
@@ -214,6 +214,15 @@ public sealed class AccountProtectionService : BackgroundService
         }
     }
 
+    // En 4663, 0x1 significa ReadData para archivos y ListDirectory para carpetas.
+    internal static bool MatchesRead(string root, bool directory, string path, uint mask)
+    {
+        if ((mask & 1) == 0) return false;
+        if (!directory) return path.Equals(root, StringComparison.OrdinalIgnoreCase);
+        return path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            && !Directory.Exists(path);
+    }
+
     // ---------------- Eventos 4663 ----------------
 
     private void StartWatcher()
@@ -231,11 +240,12 @@ public sealed class AccountProtectionService : BackgroundService
     private void Handle(EventRecord record)
     {
         // Campos del 4663: [6] ObjectName, [10] ProcessId, [11] ProcessName
-        if (record.Properties.Count < 12)
+        var fields = record.Properties;
+        if (fields.Count < 12)
             return;
-        string objectName = record.Properties[6].Value?.ToString() ?? "";
-        string processName = record.Properties[11].Value?.ToString() ?? "";
-        uint pid = record.Properties[10].Value switch
+        string objectName = fields[6].Value?.ToString() ?? "";
+        string processName = fields[11].Value?.ToString() ?? "";
+        uint pid = fields[10].Value switch
         {
             ulong u => (uint)u,
             long l => (uint)l,
@@ -243,7 +253,10 @@ public sealed class AccountProtectionService : BackgroundService
             _ => 0
         };
 
-        var target = _targets.FirstOrDefault(t => objectName.StartsWith(t.Path, StringComparison.OrdinalIgnoreCase));
+        uint mask = fields[9].Value is string hex && hex.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+            ? Convert.ToUInt32(hex, 16) : Convert.ToUInt32(fields[9].Value);
+        if ((mask & 1) == 0) return;
+        var target = _targets.FirstOrDefault(t => MatchesRead(t.Path, t.IsDirectory, objectName, mask));
         if (target.Path is null || IsAllowedReader(processName, target.Label))
             return;
 
@@ -259,7 +272,7 @@ public sealed class AccountProtectionService : BackgroundService
         if (pid > 4 && (IsScriptHost(exe) || (!ProcessGuard.IsTrustedImage(processName) && ProcessGuard.IsUserWritableLocation(processName))))
             killed = ProcessGuard.TryKill(pid, exe, _logger);
 
-        string what = target.Label.StartsWith("Discord", StringComparison.OrdinalIgnoreCase) ? "los tokens de sesión de " + target.Label : "la sesión de Steam";
+        string what = $"un archivo protegido de {target.Label} ({Path.GetFileName(objectName)})";
         _logger.LogCritical("Acceso sospechoso a {What}: {Process} (PID {Pid})", what, processName, pid);
         _responder.Report(new DetectionDto
         {
@@ -276,7 +289,7 @@ public sealed class AccountProtectionService : BackgroundService
                     Category = "Robo de cuentas",
                     Severity = ThreatSeverity.Critical,
                     Source = DetectionSource.Behavior,
-                    Description = $"{exe} ha leído {what}. Si no lo esperabas: cierra sesión en {(target.Label.StartsWith("Discord") ? "Discord (Ajustes → Cerrar sesión)" : "Steam (Ajustes → Seguridad → Desautorizar otros dispositivos)")} y cambia la contraseña."
+                    Description = $"{exe} ha leído {what}. Esto por sí solo no confirma un robo de sesión. Si no lo esperabas: cierra sesión en {(target.Label.StartsWith("Discord") ? "Discord (Ajustes → Cerrar sesión)" : "Steam (Ajustes → Seguridad → Desautorizar otros dispositivos)")} y cambia la contraseña."
                 }
             }
         });
@@ -301,7 +314,7 @@ public sealed class AccountProtectionService : BackgroundService
                    : false;
 
         // Steam: sus propios procesos firmados por Valve.
-        return exe.ToLowerInvariant() is "steam.exe" or "steamwebhelper.exe" or "steamservice.exe" or "steamerrorreporter.exe" or "steamerrorreporter64.exe" or "steamsysinfo.exe"
+        return exe.ToLowerInvariant() is "steam.exe" or "gameoverlayui64.exe" or "gameoverlayui.exe" or "steamwebhelper.exe" or "steamservice.exe" or "steamerrorreporter.exe" or "steamerrorreporter64.exe" or "steamsysinfo.exe"
                && IsSignedBy(processPath, "Valve");
     }
 

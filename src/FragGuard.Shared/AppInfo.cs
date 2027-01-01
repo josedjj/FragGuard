@@ -6,7 +6,7 @@ namespace FragGuard.Shared;
 public static class AppInfo
 {
     public const string ProductName = "FragGuard";
-    public const string Version = "0.1.0";
+    public const string Version = "0.1.1";
 
     /// <summary>Nombre interno del servicio de Windows (sc.exe / services.msc).</summary>
     public const string ServiceName = "FragGuardService";

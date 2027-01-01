@@ -7,7 +7,7 @@
 **Antivirus ligero para gamers en Windows 10/11.**
 Protege tus cuentas de Discord y Steam sin robarte ni un FPS.
 
-![Versión](https://img.shields.io/badge/versión-0.1.0%20preview-00E5FF)
+![Versión](https://img.shields.io/badge/versión-0.1.1%20preview-00E5FF)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0F1420)
 ![Anti-cheat](https://img.shields.io/badge/compatible-Vanguard%20·%20EAC%20·%20BattlEye-FF2E88)
 ![Licencia](https://img.shields.io/badge/licencia-GPL--3.0-7CFF4F)
@@ -79,7 +79,7 @@ FragGuard **no instala drivers**, **no usa hooks de kernel** y **no inyecta nada
 
 ## Descargas
 
-**[⬇️ Descargar FragGuard 0.1.0](https://github.com/josedjj/FragGuard/releases/latest)**: descarga `FragGuard-Setup-0.1.0.exe` y ejecútalo. No necesitas instalar nada más.
+**[⬇️ Descargar FragGuard 0.1.1](https://github.com/josedjj/FragGuard/releases/latest)**: descarga `FragGuard-Setup-0.1.1.exe` y ejecútalo. No necesitas instalar nada más.
 
 > ⚠️ **Versión preliminar sin firma de confianza.** Mientras llega el certificado de firma de código, Windows SmartScreen
 > mostrará *"Windows protegió tu PC"*: pulsa **Más información → Ejecutar de todas formas**.

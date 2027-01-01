@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using FragGuard.Core.Configuration;
 using FragGuard.Core.Hashing;
@@ -19,8 +18,8 @@ namespace FragGuard.Service.Protection;
 ///     en pocos segundos dentro de las carpetas personales.
 ///
 /// Respuesta: FileSystemWatcher no dice QUÉ proceso escribe, así que se comparan los contadores de E/S de
-/// todos los procesos (GetProcessIoCounters, solo lectura) con la muestra anterior: el proceso no confiable
-/// que más ha escrito en los últimos segundos es el culpable → se detiene y su ejecutable va a cuarentena.
+/// todos los procesos con la muestra anterior. Se mantiene la contención automática para señuelos
+/// y ráfagas de cambios con un proceso sospechoso. La atribución por E/S es heurística.
 /// (El borrado de copias de seguridad que suele preceder al cifrado lo detectan las reglas de comportamiento.)
 /// </summary>
 public sealed class RansomwareShield : BackgroundService
@@ -36,11 +35,12 @@ public sealed class RansomwareShield : BackgroundService
     private readonly ILogger<RansomwareShield> _logger;
 
     private readonly List<FileSystemWatcher> _watchers = new();
-    private readonly ConcurrentQueue<DateTime> _suspiciousRenames = new();
+    private readonly RenameWindow _renames = new();
+    private readonly object _gate = new();
+    private DateTime _lastCanaryUtc = DateTime.MinValue;
     private Dictionary<uint, (string Name, ulong Writes)> _ioBaseline = new();
     private DateTime _lastTriggerUtc = DateTime.MinValue;
-    private volatile bool _triggerPending;
-    private volatile string? _triggerReason;
+    private (string Reason, bool Canary)? _pending;
 
     public RansomwareShield(SettingsStore settings, ThreatResponder responder, QuarantineManager quarantine, ILogger<RansomwareShield> logger)
     {
@@ -66,11 +66,9 @@ public sealed class RansomwareShield : BackgroundService
 
                 if (armed)
                 {
-                    if (_triggerPending)
-                    {
-                        _triggerPending = false;
-                        Respond(_triggerReason ?? "Actividad de ransomware");
-                    }
+                    (string Reason, bool Canary)? alert;
+                    lock (_gate) { alert = _pending; _pending = null; }
+                    if (alert is { } a) Respond(a.Reason, a.Canary);
                     // Muestra de contadores de E/S cada ~2 s para tener con qué comparar en caso de alarma.
                     _ioBaseline = SampleIo();
                 }
@@ -91,7 +89,7 @@ public sealed class RansomwareShield : BackgroundService
     private void Arm()
     {
         int canaries = 0;
-        foreach (string dir in CanaryFolders())
+        foreach (string dir in CanaryFolders().Distinct(StringComparer.OrdinalIgnoreCase))
         {
             canaries += EnsureCanaries(dir);
             Watch(dir);
@@ -117,7 +115,7 @@ public sealed class RansomwareShield : BackgroundService
     public static int RemoveCanaries(ILogger logger)
     {
         int removed = 0;
-        foreach (string dir in CanaryFolders())
+        foreach (string dir in CanaryFolders().Distinct(StringComparer.OrdinalIgnoreCase))
             foreach (string name in CanaryNames)
             {
                 string path = Path.Combine(dir, name);
@@ -140,6 +138,7 @@ public sealed class RansomwareShield : BackgroundService
     {
         foreach (var w in _watchers) w.Dispose();
         _watchers.Clear();
+        lock (_gate) { _pending = null; _renames.Clear(); _lastTriggerUtc = _lastCanaryUtc = DateTime.MinValue; }
         IsArmed = false;
     }
 
@@ -205,51 +204,67 @@ public sealed class RansomwareShield : BackgroundService
         }
         if (IsExtensionChange(e.OldFullPath, e.FullPath))
         {
-            var now = DateTime.UtcNow;
-            _suspiciousRenames.Enqueue(now);
-            while (_suspiciousRenames.TryPeek(out var t) && now - t > Window)
-                _suspiciousRenames.TryDequeue(out _);
-            if (_suspiciousRenames.Count >= RenameThreshold)
-                Trigger($"{_suspiciousRenames.Count} archivos renombrados a extensiones nuevas en {Window.TotalSeconds:0} s");
+            lock (_gate)
+            {
+                if (_renames.Record(e.OldFullPath, DateTime.UtcNow))
+                    Trigger($"Al menos {RenameThreshold} rutas distintas cambiaron de extensión en {Window.TotalSeconds:0} s. Ejemplo: {e.OldFullPath} → {Path.GetFileName(e.FullPath)}", canary: false);
+            }
+        }
+    }
+
+    // Solo precisamos las últimas 25 rutas distintas, incluso en ráfagas de miles de eventos.
+    internal sealed class RenameWindow
+    {
+        private readonly Dictionary<string, DateTime> _recent = new(StringComparer.OrdinalIgnoreCase);
+        public void Clear() => _recent.Clear();
+        public bool Record(string path, DateTime now)
+        {
+            _recent[path] = now;
+            if (_recent.Count < RenameThreshold) return false;
+            if (_recent.Count > RenameThreshold) _recent.Remove(_recent.MinBy(x => x.Value).Key);
+            return now - _recent.Values.Min() <= Window;
         }
     }
 
     /// <summary>
     /// fotos.jpg → fotos.jpg.locked, o informe.docx → informe.x7k9q. Se ignoran los temporales de los
-    /// programas de ofimática (~$archivo, .tmp) y los cambios a extensiones conocidas.
+    /// programas de ofimática (~$archivo, .tmp) y los cambios de mayúsculas.
     /// </summary>
     internal static bool IsExtensionChange(string oldPath, string newPath)
     {
-        string oldExt = Path.GetExtension(oldPath);
-        string newExt = Path.GetExtension(newPath);
-        if (oldExt.Length == 0 || oldExt.Equals(newExt, StringComparison.OrdinalIgnoreCase))
+        string oldExt = Path.GetExtension(oldPath).ToLowerInvariant();
+        string newExt = Path.GetExtension(newPath).ToLowerInvariant();
+        if (oldExt.Length == 0 || oldExt == newExt)
             return false;
         if (newExt is ".tmp" or ".bak" or ".crdownload" or ".part" || oldExt is ".tmp" or ".crdownload" or ".part")
             return false;
         return !Path.GetFileName(oldPath).StartsWith("~$");
     }
 
-    private void Trigger(string reason)
+    private void Trigger(string reason, bool canary = true)
     {
-        // Una sola respuesta cada 30 s: un ransomware genera miles de eventos.
-        if (DateTime.UtcNow - _lastTriggerUtc < TimeSpan.FromSeconds(30))
-            return;
-        _lastTriggerUtc = DateTime.UtcNow;
-        _triggerReason = reason;
-        _triggerPending = true;
+        lock (_gate)
+        {
+            // Un aviso masivo nunca debe ocultar el ataque a un señuelo.
+            var now = DateTime.UtcNow;
+            if (now - (canary ? _lastCanaryUtc : _lastTriggerUtc) < TimeSpan.FromSeconds(30)) return;
+            if (canary) _lastCanaryUtc = now;
+            _lastTriggerUtc = now;
+            _pending = (reason, canary);
+        }
         _logger.LogCritical("ALERTA RANSOMWARE: {Reason}", reason);
     }
 
     // ---------------- Respuesta ----------------
 
-    private void Respond(string reason)
+    private void Respond(string reason, bool canary)
     {
         var before = _ioBaseline;
         var now = SampleIo();
 
         // El proceso NO confiable que más operaciones de escritura ha hecho desde la última muestra.
         var culprit = now
-            .Where(kv => before.TryGetValue(kv.Key, out var b) && kv.Value.Writes > b.Writes)
+            .Where(kv => before.TryGetValue(kv.Key, out var b) && kv.Value.Name == b.Name && kv.Value.Writes > b.Writes)
             .Select(kv => (Pid: kv.Key, kv.Value.Name, Delta: kv.Value.Writes - before[kv.Key].Writes, Path: NativeMethods.TryGetProcessPath(kv.Key)))
             .Where(c => c.Delta > 50 && c.Path is not null && !ProcessGuard.IsTrustedImage(c.Path) && !c.Path.Contains("FragGuard", StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(c => c.Delta)
@@ -270,18 +285,18 @@ public sealed class RansomwareShield : BackgroundService
                 if (quarantineId is not null)
                     action = ThreatAction.Quarantined;
             }
-            description += $" Proceso responsable: {culprit.Name} ({culprit.Delta:N0} escrituras en segundos).";
+            description += $" Posible proceso responsable: {culprit.Name} ({culprit.Delta:N0} escrituras en segundos).";
         }
         else
         {
-            description += " No se pudo identificar un proceso responsable no confiable: revisa los programas abiertos.";
+            description += " No se ha confirmado cifrado ni identificado al responsable. Revisa los archivos afectados de inmediato.";
         }
 
         _responder.Report(new DetectionDto
         {
             ScanKind = ScanKind.Realtime,
             FilePath = culprit.Path ?? "Carpetas personales",
-            Verdict = FileVerdict.Malicious,
+            Verdict = canary || action != ThreatAction.Warned ? FileVerdict.Malicious : FileVerdict.Suspicious,
             Action = action,
             QuarantineId = quarantineId,
             DetectedUtc = DateTime.UtcNow,
