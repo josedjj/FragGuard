@@ -6,6 +6,10 @@ using Xunit.Abstractions;
 
 namespace FragGuard.Core.Tests;
 
+// La medición incluye todas las asignaciones del proceso de pruebas.
+[CollectionDefinition("Memory", DisableParallelization = true)]
+public sealed class MemoryCollection { }
+
 /// <summary>
 /// Diagnóstico de memoria: el servicio debe volver a su consumo de reposo después de analizar archivos grandes.
 /// Separa memoria gestionada (GC de .NET) de memoria nativa (libyara) para localizar fugas.
